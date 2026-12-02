@@ -1,0 +1,57 @@
+# PostGIS + pgRouting database, plus a "tools" container with GDAL, osmium and osm2pgrouting.
+#
+#   docker compose up -d db                              start the database
+#   docker compose run --rm tools /scripts/load_wsdot.sh   load WSDOT layers
+#   docker compose run --rm tools /scripts/load_osm.sh     build the OSM routing graph
+#   docker compose run --rm tools /scripts/build_ref.sh    build lookup tables + functions
+#   docker compose run --rm tools /scripts/smoke_test.sh   first checks + a test route
+#
+# Data folder: ./data by default (wsdot.gpkg + washington-latest.osm.pbf).
+# Point elsewhere with:  $env:DATA_DIR="C:\path\to\data"   (PowerShell) before running.
+
+services:
+  db:
+    build: ./docker/db
+    environment:
+      POSTGRES_DB: routing
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    ports:
+      - "5433:5432"          # 5433 on your PC, so it won't clash with a local Postgres
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./docker/db/init:/docker-entrypoint-initdb.d:ro
+    shm_size: 1g
+    command: >
+      postgres
+      -c shared_buffers=1GB
+      -c work_mem=64MB
+      -c maintenance_work_mem=1GB
+      -c max_wal_size=4GB
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d routing"]
+      interval: 5s
+      retries: 20
+
+  tools:
+    build: ./docker/tools
+    profiles: ["tools"]      # only starts when you "docker compose run tools ..."
+    environment:
+      PGHOST: db
+      PGPORT: "5432"
+      PGDATABASE: routing
+      PGUSER: postgres
+      PGPASSWORD: postgres
+    volumes:
+      - ${DATA_DIR:-./data}:/data:ro
+      - ./scripts:/scripts:ro
+      - ./sql:/sql:ro
+      - work:/work           # scratch space for the filtered OSM files
+    depends_on:
+      db:
+        condition: service_healthy
+    entrypoint: ["bash"]
+
+volumes:
+  pgdata:
+  work:
